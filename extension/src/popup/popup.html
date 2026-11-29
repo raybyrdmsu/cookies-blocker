@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cookie Consent Blocker</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Cookie Consent Blocker</h1>
+        <p class="tagline">Auto-reject. Share less.</p>
+      </header>
+
+      <label class="row">
+        <span>Enabled</span>
+        <input type="checkbox" id="enabled" />
+      </label>
+
+      <label class="row">
+        <span>AI fallback (opt-in)</span>
+        <input type="checkbox" id="aiFallback" />
+      </label>
+
+      <label class="field">
+        <span>Worker URL</span>
+        <input type="url" id="workerBaseUrl" placeholder="http://127.0.0.1:8787" />
+      </label>
+
+      <dl class="stats">
+        <div>
+          <dt>Blocked</dt>
+          <dd id="blockedCount">0</dd>
+        </div>
+        <div>
+          <dt>Rules</dt>
+          <dd id="rulesVersion">—</dd>
+        </div>
+        <div>
+          <dt>Last sync</dt>
+          <dd id="lastSyncAt">—</dd>
+        </div>
+      </dl>
+
+      <button type="button" id="syncNow">Sync rules now</button>
+      <p id="status" class="status" hidden></p>
+    </main>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>

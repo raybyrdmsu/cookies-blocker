@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Cookie Banner Demo — Cookie Consent Blocker</title>
+    <style>
+      body {
+        font-family: Georgia, serif;
+        margin: 0;
+        background: #f6f1e8;
+        color: #1c1917;
+      }
+      header {
+        padding: 48px 24px;
+      }
+      #cookie-banner {
+        position: fixed;
+        inset: auto 16px 16px 16px;
+        background: #1c1917;
+        color: #fafaf9;
+        padding: 20px;
+        border-radius: 12px;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        box-shadow: 0 12px 40px rgb(0 0 0 / 25%);
+        z-index: 9999;
+      }
+      #cookie-banner p {
+        margin: 0;
+        max-width: 48ch;
+      }
+      #cookie-banner .actions {
+        display: flex;
+        gap: 8px;
+      }
+      button {
+        border: 0;
+        border-radius: 8px;
+        padding: 10px 14px;
+        font: inherit;
+        cursor: pointer;
+      }
+      .accept {
+        background: #fafaf9;
+        color: #1c1917;
+      }
+      .reject {
+        background: #a8a29e;
+        color: #1c1917;
+      }
+      .status {
+        margin-top: 24px;
+        color: #57534e;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Demo page</h1>
+      <p class="status" id="status">Banner visible. Load the unpacked extension, then reload this page.</p>
+    </header>
+
+    <div id="cookie-banner" class="cookie-banner" role="dialog" aria-label="cookie consent">
+      <p>We use cookies for analytics and ads. Choose reject to share the least information.</p>
+      <div class="actions">
+        <button class="accept" type="button" id="accept">Accept all</button>
+        <button class="reject" type="button" id="reject">Reject all</button>
+      </div>
+    </div>
+
+    <script>
+      document.getElementById("accept").onclick = () => {
+        document.getElementById("status").textContent = "Accepted (extension should NOT do this).";
+        document.getElementById("cookie-banner").remove();
+      };
+      document.getElementById("reject").onclick = () => {
+        document.getElementById("status").textContent = "Rejected — least sharing path.";
+        document.getElementById("cookie-banner").remove();
+      };
+    </script>
+  </body>
+</html>
