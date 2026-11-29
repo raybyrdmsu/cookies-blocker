@@ -54,6 +54,28 @@ $("workerBaseUrl").addEventListener("change", (e) => {
   void savePartial({ workerBaseUrl: value.replace(/\/$/, "") });
 });
 
+$("openTest").addEventListener("click", () => {
+  void (async () => {
+    const url = chrome.runtime.getURL("test-banner.html");
+    const tab = await chrome.tabs.create({ url });
+    // Content scripts don't auto-run on chrome-extension:// pages — inject manually.
+    if (tab.id != null) {
+      const inject = async () => {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId: tab.id! },
+            files: ["content.js"],
+          });
+        } catch (err) {
+          setStatus(err instanceof Error ? err.message : "Inject failed", true);
+        }
+      };
+      // Small delay so the document exists
+      window.setTimeout(() => void inject(), 250);
+    }
+  })();
+});
+
 $("syncNow").addEventListener("click", () => {
   setStatus("Syncing…");
   void (async () => {
