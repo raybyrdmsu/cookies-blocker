@@ -1,0 +1,32 @@
+# Start here (≈2 minutes)
+
+The extension already blocks/rejects common cookie banners **with no server and no AI key**. Everything else is optional.
+
+## Required (only you can do this)
+
+1. Download / unzip the built extension, **or** build it:
+   ```bash
+   npm install && npm run build:extension
+   ```
+   Output folder: `extension/dist`
+2. Chrome → `chrome://extensions` → enable **Developer mode**
+3. **Load unpacked** → select the `extension/dist` folder
+4. Browse normally. Rejectable banners should disappear / opt out automatically.
+
+That’s it for the core product.
+
+## Optional upgrades
+
+| Goal | What to do |
+|------|------------|
+| Test on the demo page | Open `fixtures/demo-banner.html` (or serve `fixtures/`) after loading the extension |
+| Rules sync + AI fallback | Run `npm run dev:worker`, turn on **AI fallback** in the popup, keep Worker URL `http://127.0.0.1:8787` |
+| Real LLM analyze | Put `OPENAI_API_KEY` in `worker/.dev.vars` (copy from `.dev.vars.example`) |
+| Hosted API on your Cloudflare | On your machine: `npx wrangler login` then `cd worker && npm run deploy`, then paste the `*.workers.dev` URL into the popup |
+
+## What I already did for you
+
+- Built the hybrid Chrome extension + Worker API
+- Bundled CMP rules (OneTrust, Cookiebot, Quantcast, Didomi, TrustArc, Complianz, generic)
+- Packaged a zip at `/opt/cursor/artifacts/cookie-consent-blocker-extension.zip`
+- Opened [PR #1](https://github.com/raybyrdmsu/cookies-blocker/pull/1)

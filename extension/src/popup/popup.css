@@ -40,6 +40,13 @@ header h1 {
   font-size: 12px;
 }
 
+.hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
 .row,
 .field {
   display: flex;
