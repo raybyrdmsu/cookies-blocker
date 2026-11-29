@@ -67,18 +67,25 @@ async function syncRules(): Promise<void> {
   }
 }
 
-async function analyzeBanner(payload: AnalyzeRequest): Promise<AnalyzeResponse> {
+async function analyzeBanner(
+  payload: AnalyzeRequest,
+  force = false,
+): Promise<AnalyzeResponse> {
   const settings = await getSettings();
   if (!settings.aiFallback) {
-    return { plan: null, error: "AI fallback disabled" };
+    return { plan: null, error: "AI fallback disabled — turn it on in the popup" };
   }
 
-  const cached = sessionAiCache.get(payload.hostname);
-  if (cached) return { plan: cached };
+  if (!force) {
+    const cached = sessionAiCache.get(payload.hostname);
+    if (cached) return { plan: cached };
 
-  const last = sessionAiRate.get(payload.hostname) ?? 0;
-  if (Date.now() - last < AI_RATE_LIMIT_MS) {
-    return { plan: null, error: "rate limited" };
+    const last = sessionAiRate.get(payload.hostname) ?? 0;
+    if (Date.now() - last < AI_RATE_LIMIT_MS) {
+      return { plan: null, error: "rate limited" };
+    }
+  } else {
+    sessionAiCache.delete(payload.hostname);
   }
   sessionAiRate.set(payload.hostname, Date.now());
 
@@ -89,6 +96,12 @@ async function analyzeBanner(payload: AnalyzeRequest): Promise<AnalyzeResponse> 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    if (!res.ok) {
+      return {
+        plan: null,
+        error: `Worker HTTP ${res.status} at ${base}/analyze`,
+      };
+    }
     const data = (await res.json()) as AnalyzeResponse;
     if (data.plan) {
       sessionAiCache.set(payload.hostname, data.plan);
@@ -97,7 +110,10 @@ async function analyzeBanner(payload: AnalyzeRequest): Promise<AnalyzeResponse> 
   } catch (err) {
     return {
       plan: null,
-      error: err instanceof Error ? err.message : "analyze failed",
+      error:
+        err instanceof Error
+          ? `Cannot reach Worker at ${base} (${err.message}). Run: npm run dev:worker`
+          : `Cannot reach Worker at ${base}`,
     };
   }
 }
@@ -133,7 +149,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message?.type === "ANALYZE") {
     void (async () => {
-      const result = await analyzeBanner(message.payload as AnalyzeRequest);
+      const result = await analyzeBanner(
+        message.payload as AnalyzeRequest,
+        Boolean(message.force),
+      );
       sendResponse({ ok: Boolean(result.plan), ...result });
     })();
     return true;

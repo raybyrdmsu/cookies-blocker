@@ -298,13 +298,38 @@ export function findSuspectBannerRoot(): Element | null {
   return null;
 }
 
-export function sanitizeBannerSnippet(root: Element | null = findSuspectBannerRoot()): {
+export function sanitizeBannerSnippet(
+  root: Element | null = findSuspectBannerRoot(),
+  opts?: { allowBodyFallback?: boolean },
+): {
   snippet: string;
   textExcerpt: string;
 } | null {
-  if (!root) return null;
-  const snippet = sanitizeNode(root, 0).slice(0, 12_000);
-  const textExcerpt = normalizeText(root).slice(0, 1500);
+  if (root) {
+    const snippet = sanitizeNode(root, 0).slice(0, 12_000);
+    const textExcerpt = normalizeText(root).slice(0, 1500);
+    if (snippet && snippet.length >= 20) return { snippet, textExcerpt };
+  }
+  if (!opts?.allowBodyFallback || !document.body) return null;
+  // Broader fallback for force/AI when selectors miss the CMP.
+  const fixed = Array.from(document.body.querySelectorAll("div,section,aside,form"))
+    .filter(elementVisible)
+    .filter((el) => {
+      const t = normalizeText(el);
+      return (
+        t.length > 40 &&
+        t.length < 2500 &&
+        (t.includes("cookie") || t.includes("consent") || t.includes("privacy"))
+      );
+    })
+    .slice(0, 3);
+  if (fixed.length) {
+    const snippet = fixed.map((el) => sanitizeNode(el, 0)).join("\n").slice(0, 12_000);
+    const textExcerpt = fixed.map((el) => normalizeText(el)).join(" ").slice(0, 1500);
+    return { snippet, textExcerpt };
+  }
+  const snippet = sanitizeNode(document.body, 0).slice(0, 12_000);
+  const textExcerpt = (document.body.innerText || "").replace(/\s+/g, " ").trim().slice(0, 1500);
   if (!snippet || snippet.length < 20) return null;
   return { snippet, textExcerpt };
 }

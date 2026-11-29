@@ -19,10 +19,24 @@ That’s it for the core product.
 
 | Goal | What to do |
 |------|------------|
-| Test on the demo page | Open `fixtures/demo-banner.html` (or serve `fixtures/`) after loading the extension |
-| Rules sync + AI fallback | Run `npm run dev:worker`, turn on **AI fallback** in the popup, keep Worker URL `http://127.0.0.1:8787` |
-| Real LLM analyze | Put `OPENAI_API_KEY` in `worker/.dev.vars` (copy from `.dev.vars.example`) |
+| Test page | Popup → **Open test banner page** |
+| Rules sync + AI fallback | See **Enable AI** below |
 | Hosted API on your Cloudflare | On your machine: `npx wrangler login` then `cd worker && npm run deploy`, then paste the `*.workers.dev` URL into the popup |
+
+## Enable AI (for banners rules miss)
+
+1. In the repo:
+   ```bash
+   cp worker/.dev.vars.example worker/.dev.vars
+   # optional: set OPENAI_API_KEY=sk-... in worker/.dev.vars for real LLM
+   npm run dev:worker
+   ```
+2. Reload the extension in `chrome://extensions`
+3. Popup → turn **AI fallback** ON  
+4. Worker URL = `http://127.0.0.1:8787`
+5. On the broken site → popup → **Block on this page**
+
+Without an API key, the Worker still returns a heuristic plan. With `OPENAI_API_KEY`, it uses the model to pick reject actions.
 
 ## What I already did for you
 

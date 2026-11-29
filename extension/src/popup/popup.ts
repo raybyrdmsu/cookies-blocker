@@ -67,18 +67,23 @@ $("blockNow").addEventListener("click", () => {
         setStatus("Open a normal http(s) site first.", true);
         return;
       }
+      let result: { ok?: boolean; via?: string; error?: string } | undefined;
       try {
-        await chrome.tabs.sendMessage(tab.id, { type: "FORCE_BLOCK" });
+        result = await chrome.tabs.sendMessage(tab.id, { type: "FORCE_BLOCK" });
       } catch {
         await chrome.scripting.executeScript({
           target: { tabId: tab.id, allFrames: true },
           files: ["content.js"],
         });
-        await chrome.tabs.sendMessage(tab.id, { type: "FORCE_BLOCK" });
+        result = await chrome.tabs.sendMessage(tab.id, { type: "FORCE_BLOCK" });
       }
       const settings = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
       if (settings?.settings) fill(settings.settings as ExtensionSettings);
-      setStatus("Scan finished — check if the banner is gone.");
+      if (result?.ok) {
+        setStatus(`Blocked via ${result.via || "scan"}.`);
+      } else {
+        setStatus(result?.error || "Nothing blocked — enable AI fallback + start Worker", true);
+      }
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Block failed", true);
     }

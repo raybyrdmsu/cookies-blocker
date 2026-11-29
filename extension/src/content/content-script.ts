@@ -56,14 +56,20 @@ async function bumpBlockedCount(): Promise<void> {
   }
 }
 
-async function requestAiPlan(): Promise<boolean> {
-  const host = location.hostname;
-  const last = aiAttemptedHosts.get(host) ?? 0;
-  if (Date.now() - last < AI_HOST_COOLDOWN_MS) return false;
+async function requestAiPlan(force = false): Promise<{ ok: boolean; error?: string }> {
+  const host = location.hostname || "local";
+  if (!force) {
+    const last = aiAttemptedHosts.get(host) ?? 0;
+    if (Date.now() - last < AI_HOST_COOLDOWN_MS) {
+      return { ok: false, error: "AI cooldown — try Block on this page" };
+    }
+  }
   aiAttemptedHosts.set(host, Date.now());
 
-  const sanitized = sanitizeBannerSnippet();
-  if (!sanitized) return false;
+  const sanitized = sanitizeBannerSnippet(undefined, { allowBodyFallback: force });
+  if (!sanitized) {
+    return { ok: false, error: "No banner HTML found to send to AI" };
+  }
 
   try {
     const response = await chrome.runtime.sendMessage({
@@ -73,22 +79,38 @@ async function requestAiPlan(): Promise<boolean> {
         snippet: sanitized.snippet,
         textExcerpt: sanitized.textExcerpt,
       },
+      force,
     });
-    if (!response?.ok || !response.plan) return false;
-    return applyPlan(response.plan);
-  } catch {
-    return false;
+    if (!response?.ok || !response.plan) {
+      return {
+        ok: false,
+        error: response?.error || "AI returned no plan (is the Worker running?)",
+      };
+    }
+    const applied = await applyPlan(response.plan);
+    return applied
+      ? { ok: true }
+      : { ok: false, error: "AI plan returned but actions did not match the page" };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "AI request failed",
+    };
   }
 }
 
-async function tryHandle(force = false): Promise<boolean> {
-  if (running) return false;
-  if (handled && !force) return true;
+async function tryHandle(
+  force = false,
+): Promise<{ ok: boolean; via?: string; error?: string }> {
+  if (running) return { ok: false, error: "already running" };
+  if (handled && !force) return { ok: true, via: "cached" };
   running = true;
   let success = false;
+  let via = "";
+  let error: string | undefined;
   try {
     const { enabled, aiFallback } = await getEnabledFlags();
-    if (!enabled) return false;
+    if (!enabled) return { ok: false, error: "Extension disabled in popup" };
 
     const rulesPack = await loadRulesFromStorage();
     const matches = findMatchingRules(rulesPack);
@@ -98,26 +120,40 @@ async function tryHandle(force = false): Promise<boolean> {
       const ok = await applyRule(rule);
       if (ok) {
         success = true;
+        via = `rule:${rule.id}`;
         break;
       }
     }
 
-    if (!success && looksLikeConsentUi()) {
-      success = await runAggressivePass();
+    if (!success && (looksLikeConsentUi() || force)) {
+      const agg = await runAggressivePass();
+      if (agg) {
+        success = true;
+        via = "aggressive";
+      }
     } else if (success) {
       await runAggressivePass();
     }
 
-    if (!success && aiFallback && looksLikeConsentUi()) {
-      success = await requestAiPlan();
-      if (success) await runAggressivePass();
+    // On force, always try AI if enabled — even when detection was weak.
+    if (!success && aiFallback && (looksLikeConsentUi() || force)) {
+      const ai = await requestAiPlan(force);
+      if (ai.ok) {
+        success = true;
+        via = "ai";
+        await runAggressivePass();
+      } else {
+        error = ai.error;
+      }
+    } else if (!success && !aiFallback && force) {
+      error = "Turn on AI fallback in the popup, and run the Worker";
     }
 
     if (success) {
       handled = true;
       await bumpBlockedCount();
     }
-    return success;
+    return { ok: success, via, error };
   } finally {
     running = false;
   }
@@ -157,7 +193,7 @@ if (window.__cookieConsentBlockerInjected) {
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "FORCE_BLOCK") {
       handled = false;
-      void tryHandle(true).then((ok) => sendResponse({ ok }));
+      void tryHandle(true).then((result) => sendResponse(result));
       return true;
     }
     return false;
