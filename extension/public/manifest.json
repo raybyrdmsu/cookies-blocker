@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Cookie Consent Blocker",
   "description": "Auto-rejects cookie consent banners with curated rules and optional AI fallback.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "action": {
     "default_popup": "popup.html",
     "default_title": "Cookie Consent Blocker",
@@ -31,7 +31,11 @@
       "all_frames": true
     }
   ],
-  "permissions": ["storage", "alarms", "scripting", "tabs"],
-  "host_permissions": ["http://127.0.0.1:8787/*", "http://localhost:8787/*", "https://*/*"],
-  "optional_host_permissions": ["http://*/*"]
+  "permissions": ["storage", "alarms", "scripting", "tabs", "activeTab"],
+  "host_permissions": [
+    "http://127.0.0.1:8787/*",
+    "http://localhost:8787/*",
+    "http://*/*",
+    "https://*/*"
+  ]
 }

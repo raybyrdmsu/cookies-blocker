@@ -4,14 +4,21 @@ import {
   applyRule,
   findMatchingRules,
   looksLikeConsentUi,
+  runAggressivePass,
   sanitizeBannerSnippet,
 } from "./engine";
 
 const AI_HOST_COOLDOWN_MS = 60_000;
+const FORCE_EVENT = "cookie-consent-blocker:force";
 const aiAttemptedHosts = new Map<string, number>();
 let running = false;
 let handled = false;
-let rulesPack: RulesPack = BOOTSTRAP_RULES;
+
+declare global {
+  interface Window {
+    __cookieConsentBlockerInjected?: boolean;
+  }
+}
 
 async function loadRulesFromStorage(): Promise<RulesPack> {
   try {
@@ -20,7 +27,7 @@ async function loadRulesFromStorage(): Promise<RulesPack> {
       return stored.rulesPack as RulesPack;
     }
   } catch {
-    // storage may be unavailable in tests
+    // storage may be unavailable
   }
   return BOOTSTRAP_RULES;
 }
@@ -68,77 +75,104 @@ async function requestAiPlan(): Promise<boolean> {
       },
     });
     if (!response?.ok || !response.plan) return false;
-    const ok = await applyPlan(response.plan);
-    return ok;
+    return applyPlan(response.plan);
   } catch {
     return false;
   }
 }
 
-async function tryHandle(): Promise<void> {
-  if (running || handled) return;
+async function tryHandle(force = false): Promise<boolean> {
+  if (running) return false;
+  if (handled && !force) return true;
   running = true;
+  let success = false;
   try {
     const { enabled, aiFallback } = await getEnabledFlags();
-    if (!enabled) return;
+    if (!enabled) return false;
 
-    rulesPack = await loadRulesFromStorage();
+    const rulesPack = await loadRulesFromStorage();
     const matches = findMatchingRules(rulesPack);
 
     for (const rule of matches) {
-      // Skip ultra-generic until we know there is consent UI.
       if (rule.id === "generic-cookie-banner" && !looksLikeConsentUi()) continue;
       const ok = await applyRule(rule);
       if (ok) {
-        handled = true;
-        await bumpBlockedCount();
-        return;
+        success = true;
+        break;
       }
     }
 
-    if (aiFallback && looksLikeConsentUi()) {
-      const ok = await requestAiPlan();
-      if (ok) {
-        handled = true;
-        await bumpBlockedCount();
-      }
+    if (!success && looksLikeConsentUi()) {
+      success = await runAggressivePass();
+    } else if (success) {
+      await runAggressivePass();
     }
+
+    if (!success && aiFallback && looksLikeConsentUi()) {
+      success = await requestAiPlan();
+      if (success) await runAggressivePass();
+    }
+
+    if (success) {
+      handled = true;
+      await bumpBlockedCount();
+    }
+    return success;
   } finally {
     running = false;
   }
 }
 
 function startObserver(): void {
-  const observer = new MutationObserver(() => {
+  let debounce: number | undefined;
+  const schedule = () => {
     if (handled) return;
-    void tryHandle();
-  });
+    window.clearTimeout(debounce);
+    debounce = window.setTimeout(() => void tryHandle(false), 200);
+  };
+
+  const observer = new MutationObserver(schedule);
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,
     attributes: true,
   });
 
-  void tryHandle();
-  // Late-loading CMPs
-  window.setTimeout(() => void tryHandle(), 1000);
-  window.setTimeout(() => void tryHandle(), 3000);
-  window.setTimeout(() => void tryHandle(), 8000);
+  void tryHandle(false);
+  for (const ms of [500, 1500, 3000, 6000, 10000, 15000]) {
+    window.setTimeout(() => void tryHandle(false), ms);
+  }
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", startObserver, { once: true });
+if (window.__cookieConsentBlockerInjected) {
+  window.dispatchEvent(new CustomEvent(FORCE_EVENT));
 } else {
-  startObserver();
-}
+  window.__cookieConsentBlockerInjected = true;
 
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.rulesPack) {
+  window.addEventListener(FORCE_EVENT, () => {
     handled = false;
-    void tryHandle();
+    void tryHandle(true);
+  });
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type === "FORCE_BLOCK") {
+      handled = false;
+      void tryHandle(true).then((ok) => sendResponse({ ok }));
+      return true;
+    }
+    return false;
+  });
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", startObserver, { once: true });
+  } else {
+    startObserver();
   }
-  if (area === "sync" && changes.settings) {
-    handled = false;
-    void tryHandle();
-  }
-});
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if ((area === "local" && changes.rulesPack) || (area === "sync" && changes.settings)) {
+      handled = false;
+      void tryHandle(true);
+    }
+  });
+}

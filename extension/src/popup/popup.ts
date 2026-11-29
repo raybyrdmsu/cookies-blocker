@@ -54,6 +54,37 @@ $("workerBaseUrl").addEventListener("change", (e) => {
   void savePartial({ workerBaseUrl: value.replace(/\/$/, "") });
 });
 
+$("blockNow").addEventListener("click", () => {
+  setStatus("Scanning this tab…");
+  void (async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) {
+        setStatus("No active tab.", true);
+        return;
+      }
+      if (!tab.url || !/^https?:/i.test(tab.url)) {
+        setStatus("Open a normal http(s) site first.", true);
+        return;
+      }
+      try {
+        await chrome.tabs.sendMessage(tab.id, { type: "FORCE_BLOCK" });
+      } catch {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id, allFrames: true },
+          files: ["content.js"],
+        });
+        await chrome.tabs.sendMessage(tab.id, { type: "FORCE_BLOCK" });
+      }
+      const settings = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
+      if (settings?.settings) fill(settings.settings as ExtensionSettings);
+      setStatus("Scan finished — check if the banner is gone.");
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "Block failed", true);
+    }
+  })();
+});
+
 $("openTest").addEventListener("click", () => {
   void (async () => {
     const url = chrome.runtime.getURL("test-banner.html");

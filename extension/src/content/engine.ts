@@ -1,7 +1,8 @@
 import type { ActionPlan, Rule, RuleAction, RulesPack } from "@cookies-blocker/shared";
-import { ACCEPT_LABEL_BLOCKLIST } from "@cookies-blocker/shared";
+import { ACCEPT_LABEL_BLOCKLIST, REJECT_LABEL_HINTS } from "@cookies-blocker/shared";
 
 const ACCEPT_BLOCKLIST = ACCEPT_LABEL_BLOCKLIST.map((s) => s.toLowerCase());
+const REJECT_HINTS = [...REJECT_LABEL_HINTS].map((s) => s.toLowerCase());
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -15,12 +16,33 @@ function isAcceptLabeled(text: string): boolean {
   return ACCEPT_BLOCKLIST.some((blocked) => text.includes(blocked));
 }
 
+/** Deep query that pierces open shadow roots. */
+export function deepQueryAll(selector: string, root: ParentNode = document): Element[] {
+  const out: Element[] = [];
+  const visit = (node: ParentNode) => {
+    try {
+      out.push(...Array.from(node.querySelectorAll(selector)));
+    } catch {
+      // invalid selector
+    }
+    let els: Element[] = [];
+    try {
+      if ("querySelectorAll" in node) {
+        els = Array.from((node as ParentNode & { querySelectorAll: typeof document.querySelectorAll }).querySelectorAll("*"));
+      }
+    } catch {
+      els = [];
+    }
+    for (const el of els) {
+      if (el.shadowRoot) visit(el.shadowRoot);
+    }
+  };
+  visit(root);
+  return out;
+}
+
 function queryAll(selector: string, root: ParentNode = document): Element[] {
-  try {
-    return Array.from(root.querySelectorAll(selector));
-  } catch {
-    return [];
-  }
+  return deepQueryAll(selector, root);
 }
 
 function elementVisible(el: Element): boolean {
@@ -28,11 +50,33 @@ function elementVisible(el: Element): boolean {
   if (!html.getBoundingClientRect) return true;
   const rect = html.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) return false;
-  const style = window.getComputedStyle(html);
-  if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
-    return false;
+  try {
+    const style = window.getComputedStyle(html);
+    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+      return false;
+    }
+  } catch {
+    // ignore
   }
   return true;
+}
+
+function dispatchClick(el: Element): void {
+  const html = el as HTMLElement;
+  try {
+    html.focus?.();
+  } catch {
+    // ignore
+  }
+  html.click();
+  const MouseEvt = window.MouseEvent || (globalThis as unknown as { MouseEvent: typeof MouseEvent }).MouseEvent;
+  if (MouseEvt) {
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const) {
+      html.dispatchEvent(
+        new MouseEvt(type, { bubbles: true, cancelable: true, view: window, buttons: 1 }),
+      );
+    }
+  }
 }
 
 function pickClickTarget(action: RuleAction): Element | null {
@@ -43,7 +87,6 @@ function pickClickTarget(action: RuleAction): Element | null {
     if (isAcceptLabeled(text) && !action.textIncludes) continue;
     if (action.textIncludes && !text.includes(action.textIncludes.toLowerCase())) continue;
     if (isAcceptLabeled(text) && action.textIncludes) {
-      // Still refuse pure accept labels even if somehow matched.
       if (ACCEPT_BLOCKLIST.some((b) => text === b || text.startsWith(b))) continue;
     }
     return el;
@@ -84,12 +127,11 @@ export async function applyAction(action: RuleAction): Promise<boolean> {
       if (!el) return false;
       const text = normalizeText(el);
       if (isAcceptLabeled(text) && !action.textIncludes?.toLowerCase().includes("reject")) {
-        // Hard safety: never click accept-all style controls.
         if (ACCEPT_BLOCKLIST.some((b) => text.includes(b) && !text.includes("reject"))) {
           return false;
         }
       }
-      (el as HTMLElement).click();
+      dispatchClick(el);
       return true;
     }
     case "hide": {
@@ -97,6 +139,7 @@ export async function applyAction(action: RuleAction): Promise<boolean> {
       for (const el of els) {
         (el as HTMLElement).style.setProperty("display", "none", "important");
         (el as HTMLElement).style.setProperty("visibility", "hidden", "important");
+        (el as HTMLElement).style.setProperty("pointer-events", "none", "important");
         (el as HTMLElement).setAttribute("aria-hidden", "true");
       }
       return els.length > 0;
@@ -127,9 +170,9 @@ export async function applyActions(actions: RuleAction[]): Promise<number> {
   let applied = 0;
   for (const action of actions) {
     const ok = await applyAction(action);
-    if (ok) applied += 1;
+    if (ok && action.type !== "waitFor") applied += 1;
     if (action.type === "click" && ok) {
-      await sleep(150);
+      await sleep(200);
     }
   }
   return applied;
@@ -138,14 +181,18 @@ export async function applyActions(actions: RuleAction[]): Promise<number> {
 function scriptsMatch(includes: string[]): boolean {
   const scripts = Array.from(document.scripts ?? document.querySelectorAll("script"));
   return includes.some((needle) =>
-    scripts.some((s) => ((s as HTMLScriptElement).src || "").toLowerCase().includes(needle.toLowerCase())),
+    scripts.some((s) =>
+      ((s as HTMLScriptElement).src || "").toLowerCase().includes(needle.toLowerCase()),
+    ),
   );
 }
 
 function iframesMatch(hosts: string[]): boolean {
   const frames = Array.from(document.querySelectorAll("iframe"));
   return hosts.some((host) =>
-    frames.some((f) => ((f as HTMLIFrameElement).src || "").toLowerCase().includes(host.toLowerCase())),
+    frames.some((f) =>
+      ((f as HTMLIFrameElement).src || "").toLowerCase().includes(host.toLowerCase()),
+    ),
   );
 }
 
@@ -231,6 +278,14 @@ const BANNER_HINT_SELECTORS = [
   "[class*='cookie' i]",
   "[class*='consent' i]",
   "[id*='consent' i]",
+  "[class*='cmp' i]",
+  "[id*='cmp' i]",
+  "[class*='gdpr' i]",
+  "[id*='gdpr' i]",
+  "[class*='cc-banner' i]",
+  "[class*='qc-cmp' i]",
+  "#onetrust-banner-sdk",
+  "#CybotCookiebotDialog",
   "[role='dialog']",
   "[aria-modal='true']",
 ];
@@ -256,9 +311,93 @@ export function sanitizeBannerSnippet(root: Element | null = findSuspectBannerRo
 
 export function looksLikeConsentUi(): boolean {
   if (findSuspectBannerRoot()) return true;
-  const bodyText = (document.body?.innerText ?? "").toLowerCase().slice(0, 5000);
+  const bodyText = (document.body?.innerText ?? "").toLowerCase().slice(0, 8000);
   return (
-    bodyText.includes("cookie") &&
-    (bodyText.includes("accept") || bodyText.includes("consent") || bodyText.includes("privacy"))
+    (bodyText.includes("cookie") || bodyText.includes("consent")) &&
+    (bodyText.includes("accept") ||
+      bodyText.includes("reject") ||
+      bodyText.includes("privacy") ||
+      bodyText.includes("agree"))
   );
+}
+
+function clickableCandidates(root: ParentNode = document): Element[] {
+  const sels = [
+    "button",
+    "a",
+    "[role='button']",
+    "input[type='button']",
+    "input[type='submit']",
+    "[onclick]",
+  ];
+  const set = new Set<Element>();
+  for (const sel of sels) {
+    for (const el of queryAll(sel, root)) {
+      if (elementVisible(el)) set.add(el);
+    }
+  }
+  return Array.from(set);
+}
+
+function scoreRejectLabel(text: string): number {
+  if (!text || isAcceptLabeled(text)) return -1;
+  let best = -1;
+  for (const hint of REJECT_HINTS) {
+    if (text === hint) best = Math.max(best, 100);
+    else if (text.includes(hint)) best = Math.max(best, 50 + hint.length);
+  }
+  return best;
+}
+
+/** Last-resort: click the best Reject / Essential-only control by visible label. */
+export function aggressiveRejectByLabel(): boolean {
+  const root = findSuspectBannerRoot() ?? document;
+  const candidates = clickableCandidates(root instanceof Element ? root : document)
+    .map((el) => ({ el, score: scoreRejectLabel(normalizeText(el)) }))
+    .filter((c) => c.score >= 0)
+    .sort((a, b) => b.score - a.score);
+
+  if (!candidates.length) return false;
+  dispatchClick(candidates[0].el);
+  return true;
+}
+
+/** Hide leftover consent overlays and unlock scrolling. */
+export function forceHideConsentChrome(): boolean {
+  const sels = [
+    ...BANNER_HINT_SELECTORS,
+    "[class*='overlay' i]",
+    "[class*='backdrop' i]",
+    ".onetrust-pc-dark-filter",
+    "#onetrust-consent-sdk",
+  ];
+  let hid = 0;
+  for (const sel of sels) {
+    for (const el of queryAll(sel).filter(elementVisible)) {
+      const text = normalizeText(el);
+      if (
+        text.includes("cookie") ||
+        text.includes("consent") ||
+        text.includes("privacy") ||
+        sel.includes("onetrust") ||
+        sel.includes("cookie") ||
+        sel.includes("consent")
+      ) {
+        (el as HTMLElement).style.setProperty("display", "none", "important");
+        (el as HTMLElement).style.setProperty("visibility", "hidden", "important");
+        (el as HTMLElement).style.setProperty("pointer-events", "none", "important");
+        hid += 1;
+      }
+    }
+  }
+  document.documentElement.style.setProperty("overflow", "auto", "important");
+  document.body?.style.setProperty("overflow", "auto", "important");
+  return hid > 0;
+}
+
+export async function runAggressivePass(): Promise<boolean> {
+  const clicked = aggressiveRejectByLabel();
+  if (clicked) await sleep(250);
+  const hid = forceHideConsentChrome();
+  return clicked || hid;
 }
