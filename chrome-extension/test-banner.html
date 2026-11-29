@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Cookie Banner Test</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: Georgia, "Times New Roman", serif;
+        background: linear-gradient(160deg, #e8f0ea 0%, #f7f3ea 45%, #ece7dc 100%);
+        color: #1c1917;
+        min-height: 100vh;
+      }
+      main {
+        padding: 48px 24px;
+        max-width: 40rem;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 1.75rem;
+      }
+      #status {
+        color: #57534e;
+      }
+      #cookie-banner {
+        position: fixed;
+        left: 16px;
+        right: 16px;
+        bottom: 16px;
+        z-index: 9999;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 20px;
+        border-radius: 12px;
+        background: #1c1917;
+        color: #fafaf9;
+        box-shadow: 0 12px 40px rgb(0 0 0 / 25%);
+      }
+      #cookie-banner p {
+        margin: 0;
+        max-width: 48ch;
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      button {
+        border: 0;
+        border-radius: 8px;
+        padding: 10px 14px;
+        font: inherit;
+        cursor: pointer;
+      }
+      .accept {
+        background: #fafaf9;
+        color: #1c1917;
+      }
+      .reject {
+        background: #a8a29e;
+        color: #1c1917;
+      }
+      .manual {
+        margin-top: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Extension test page</h1>
+      <p id="status">Waiting for the blocker… the banner below should auto-reject.</p>
+      <p class="manual">
+        <button type="button" id="force" class="reject">Run blocker now</button>
+      </p>
+    </main>
+
+    <div id="cookie-banner" class="cookie-banner cookie-consent" role="dialog" aria-label="cookie consent" aria-modal="true">
+      <p>We use cookies for analytics and ads. Choose reject to share the least information.</p>
+      <div class="actions">
+        <button class="accept" type="button" id="accept">Accept all</button>
+        <button class="reject" type="button" id="reject">Reject all</button>
+      </div>
+    </div>
+
+    <script>
+      document.getElementById("accept").onclick = () => {
+        document.getElementById("status").textContent =
+          "Accepted (extension should NOT do this).";
+        document.getElementById("cookie-banner")?.remove();
+      };
+      document.getElementById("reject").onclick = () => {
+        document.getElementById("status").textContent = "Rejected — least sharing path.";
+        document.getElementById("cookie-banner")?.remove();
+      };
+
+      function watchBanner() {
+        const banner = document.getElementById("cookie-banner");
+        if (!banner) {
+          document.getElementById("status").textContent =
+            "Banner gone — blocker worked (or Reject was clicked).";
+          return;
+        }
+        const hidden =
+          banner.style.display === "none" ||
+          banner.getAttribute("aria-hidden") === "true" ||
+          getComputedStyle(banner).display === "none";
+        if (hidden) {
+          document.getElementById("status").textContent = "Banner hidden by the blocker.";
+        }
+      }
+      setInterval(watchBanner, 400);
+
+      document.getElementById("force").onclick = () => {
+        document.getElementById("status").textContent = "Forcing blocker…";
+        chrome.runtime.sendMessage({ type: "FORCE_BLOCK_ACTIVE_TAB" }, () => {
+          // also try in-page path if content script is present
+          window.dispatchEvent(new CustomEvent("cookie-consent-blocker:force"));
+        });
+      };
+    </script>
+    <!-- Same-origin extension script — more reliable than scripting.executeScript -->
+    <script src="content.js"></script>
+  </body>
+</html>

@@ -35,6 +35,14 @@ header h1 {
   letter-spacing: 0.01em;
 }
 
+.version {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
 .tagline {
   margin: 4px 0 0;
   color: var(--muted);

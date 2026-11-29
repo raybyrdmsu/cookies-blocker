@@ -51,6 +51,7 @@ async function loadHistory(): Promise<void> {
 }
 
 async function load(): Promise<void> {
+  $("extVersion").textContent = `Version ${chrome.runtime.getManifest().version}`;
   const res = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
   fill((res?.settings as ExtensionSettings) ?? DEFAULT_SETTINGS);
   $("dynamicRuleCount").textContent = String(res?.dynamicRuleCount ?? 0);

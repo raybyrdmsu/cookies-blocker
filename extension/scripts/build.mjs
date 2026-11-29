@@ -74,4 +74,34 @@ manifest.content_scripts = [
 manifest.action = { ...manifest.action, default_popup: "popup.html" };
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 
+// Stable folder for Chrome "Load unpacked" — always overwritten on build.
+// After a one-time Load unpacked of this folder, Chrome Reload picks up updates.
+const loadDir = resolve(root, "..", "chrome-extension");
+mkdirSync(loadDir, { recursive: true });
+for (const name of [
+  "manifest.json",
+  "background.js",
+  "content.js",
+  "popup.js",
+  "popup.html",
+  "popup.css",
+  "test-banner.html",
+]) {
+  cpSync(resolve(dist, name), resolve(loadDir, name));
+}
+mkdirSync(resolve(loadDir, "icons"), { recursive: true });
+cpSync(resolve(dist, "icons"), resolve(loadDir, "icons"), { recursive: true });
+writeFileSync(
+  resolve(loadDir, "README.txt"),
+  [
+    "Chrome: chrome://extensions → Developer mode ON",
+    "Remove any old Cookie Consent Blocker",
+    "Load unpacked → select THIS folder (chrome-extension)",
+    "Later updates: just click Reload on the extension card",
+    `Built version: ${manifest.version}`,
+    "",
+  ].join("\n"),
+);
+
 console.log("Extension built →", dist);
+console.log("Chrome Load unpacked →", loadDir, `(v${manifest.version})`);
