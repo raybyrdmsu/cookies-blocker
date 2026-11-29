@@ -29,6 +29,7 @@ That’s it for the core product.
 2. **Remembered per-site plan** from a previous win
 3. **Dynamic structural detector** (fixed/sticky high-z overlay + accept/reject buttons + privacy wording, multi-language) — local, no network
 4. **AI** only if still failing and AI fallback is on (or you hit **Block on this page**)
+5. **Rule promotion** — wins become real rules in your local pack (`dynamicRules`), pushed to the Worker via `POST /rules/propose`, and come back on `GET /rules` sync so the definitions stay updated
 
 ## Enable AI (layer 4)
 

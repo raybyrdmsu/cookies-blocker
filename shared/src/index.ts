@@ -190,3 +190,4 @@ export const ALLOWED_ACTION_TYPES: ActionType[] = [
 ];
 
 export { BOOTSTRAP_RULES } from "./bootstrap-rules.js";
+export { bumpVersion, mergePacks, mergeRules, sanitizeRuleId } from "./rules-merge.js";

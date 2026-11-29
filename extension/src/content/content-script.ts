@@ -6,6 +6,7 @@ import {
 import {
   applyPlan,
   applyRule,
+  buildDynamicRule,
   detectConsentOverlay,
   findMatchingRules,
   looksLikeConsentUi,
@@ -87,6 +88,31 @@ async function saveHostPlan(hostname: string, plan: ActionPlan): Promise<void> {
 async function bumpBlockedCount(): Promise<void> {
   try {
     await chrome.runtime.sendMessage({ type: "BLOCKED" });
+  } catch {
+    // ignore
+  }
+}
+
+async function promoteLearnedRule(
+  via: string,
+  plan: ActionPlan | null | undefined,
+  learnHosts: boolean,
+): Promise<void> {
+  if (!learnHosts) return;
+  // Don't re-promote curated CMP rule hits — only dynamic/AI/learned discoveries.
+  if (via.startsWith("rule:") && !via.includes("dyn-") && !via.includes("generic")) return;
+  if (via === "learned-host") return;
+
+  const overlay = detectConsentOverlay();
+  const rule = buildDynamicRule({
+    hostname: location.hostname || "local",
+    via,
+    plan,
+    overlay,
+  });
+  if (!rule) return;
+  try {
+    await chrome.runtime.sendMessage({ type: "PROMOTE_RULE", rule });
   } catch {
     // ignore
   }
@@ -188,33 +214,34 @@ async function tryHandle(
       }
     }
 
+    let learnedPlan: ActionPlan | null = null;
+
     // 3) Structural + label-based dynamic catch (local, no network)
     if ((!success && suspicious) || success) {
       const agg = await runAggressivePass();
       if (!success && agg) {
         success = true;
         via = `dynamic:${overlay?.reasons?.slice(0, 3).join("+") || "heuristic"}`;
-        if (learnHosts) {
-          await saveHostPlan(host, {
-            cmp: "dynamic",
-            confidence: Math.min(1, (overlay?.score ?? 40) / 100),
-            actions: [
-              {
-                type: "click",
-                selector: "button, a[role='button'], [role='button']",
-                textIncludes: "reject",
-                textExcludes: ["accept"],
-              },
-            ],
-            cleanup: [
-              {
-                type: "hide",
-                selector:
-                  "[role='dialog'], [aria-modal='true'], [class*='cookie' i], [id*='cookie' i]",
-              },
-            ],
-          });
-        }
+        learnedPlan = {
+          cmp: "dynamic",
+          confidence: Math.min(1, (overlay?.score ?? 40) / 100),
+          actions: [
+            {
+              type: "click",
+              selector: "button, a[role='button'], [role='button']",
+              textIncludes: "reject",
+              textExcludes: ["accept"],
+            },
+          ],
+          cleanup: [
+            {
+              type: "hide",
+              selector:
+                "[role='dialog'], [aria-modal='true'], [class*='cookie' i], [id*='cookie' i]",
+            },
+          ],
+        };
+        if (learnHosts) await saveHostPlan(host, learnedPlan);
       }
     }
 
@@ -229,6 +256,7 @@ async function tryHandle(
       if (ai.ok && ai.plan) {
         success = true;
         via = "ai";
+        learnedPlan = ai.plan;
         await runAggressivePass();
         if (learnHosts) await saveHostPlan(host, ai.plan);
       } else {
@@ -243,6 +271,7 @@ async function tryHandle(
     if (success) {
       handled = true;
       await bumpBlockedCount();
+      await promoteLearnedRule(via, learnedPlan, learnHosts);
     }
     return { ok: success, via, error, score };
   } finally {

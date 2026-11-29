@@ -81,5 +81,38 @@ await check("POST /analyze rejects oversized", async () => {
   if (res.status !== 413) throw new Error(`expected 413, got ${res.status}`);
 });
 
+await check("POST /rules/propose", async () => {
+  const res = await fetch(`${base}/rules/propose`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      rule: {
+        id: "dyn-smoke-test",
+        cmp: "dynamic",
+        priority: 55,
+        match: { selectors: ["#cookie-banner"] },
+        actions: [
+          {
+            type: "click",
+            selector: "button",
+            textIncludes: "reject",
+            textExcludes: ["accept"],
+          },
+        ],
+        cleanup: [{ type: "hide", selector: "#cookie-banner" }],
+      },
+    }),
+    signal: timeoutSignal(5000),
+  });
+  if (!res.ok) throw new Error(`status ${res.status}`);
+  const data = await res.json();
+  if (!data.ok) throw new Error("propose not ok");
+  const rules = await fetch(`${base}/rules`, { signal: timeoutSignal(5000) });
+  const pack = await rules.json();
+  if (!pack.rules.some((r) => r.id === "dyn-smoke-test")) {
+    throw new Error("proposed rule missing from /rules");
+  }
+});
+
 if (!process.exitCode) console.log("\nAll API smoke checks passed.");
 else process.exit(process.exitCode);

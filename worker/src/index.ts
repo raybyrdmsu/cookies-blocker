@@ -1,10 +1,13 @@
 import {
   ALLOWED_ACTION_TYPES,
   BOOTSTRAP_RULES,
+  mergePacks,
+  mergeRules,
   type ActionPlan,
   type ActionType,
   type AnalyzeRequest,
   type AnalyzeResponse,
+  type Rule,
   type RuleAction,
   type RulesPack,
 } from "@cookies-blocker/shared";
@@ -21,6 +24,8 @@ const RATE_WINDOW_MS = 60_000;
 const RATE_MAX = 30;
 
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+/** In-memory promoted rules (survive for the life of this Worker isolate). */
+let proposedRules: Rule[] = [];
 
 function corsHeaders(origin: string | null): HeadersInit {
   return {
@@ -55,7 +60,7 @@ function rateLimit(key: string): boolean {
   return true;
 }
 
-function loadRules(env: Env): RulesPack {
+function loadBaseRules(env: Env): RulesPack {
   if (env.RULES_JSON) {
     try {
       return JSON.parse(env.RULES_JSON) as RulesPack;
@@ -64,6 +69,47 @@ function loadRules(env: Env): RulesPack {
     }
   }
   return BOOTSTRAP_RULES;
+}
+
+function loadRules(env: Env): RulesPack {
+  const base = loadBaseRules(env);
+  if (!proposedRules.length) return base;
+  const pack = mergePacks(base, proposedRules);
+  pack.version = `${base.version}+p${proposedRules.length}`;
+  return pack;
+}
+
+function sanitizeRule(raw: unknown): Rule | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string" || !r.id.trim()) return null;
+  if (typeof r.cmp !== "string" || !r.cmp.trim()) return null;
+  if (!r.match || typeof r.match !== "object") return null;
+  if (!Array.isArray(r.actions) || !r.actions.length) return null;
+  const actions = r.actions.map(sanitizeAction).filter((x): x is RuleAction => Boolean(x));
+  if (!actions.length) return null;
+  const match = r.match as Record<string, unknown>;
+  return {
+    id: r.id.slice(0, 80),
+    cmp: r.cmp.slice(0, 80),
+    description: typeof r.description === "string" ? r.description.slice(0, 300) : undefined,
+    priority: typeof r.priority === "number" ? r.priority : 55,
+    match: {
+      selectors: Array.isArray(match.selectors)
+        ? match.selectors.filter((x): x is string => typeof x === "string").slice(0, 12)
+        : undefined,
+      scriptSrcIncludes: Array.isArray(match.scriptSrcIncludes)
+        ? match.scriptSrcIncludes.filter((x): x is string => typeof x === "string").slice(0, 8)
+        : undefined,
+      iframeHosts: Array.isArray(match.iframeHosts)
+        ? match.iframeHosts.filter((x): x is string => typeof x === "string").slice(0, 8)
+        : undefined,
+    },
+    actions,
+    cleanup: Array.isArray(r.cleanup)
+      ? r.cleanup.map(sanitizeAction).filter((x): x is RuleAction => Boolean(x))
+      : undefined,
+  };
 }
 
 function isAllowedActionType(t: unknown): t is ActionType {
@@ -312,6 +358,42 @@ export default {
 
     if (url.pathname === "/analyze" && request.method === "POST") {
       return handleAnalyze(request, env, origin);
+    }
+
+    if (url.pathname === "/rules/propose" && request.method === "POST") {
+      const ip = clientIp(request);
+      if (!rateLimit(`propose:${ip}`)) {
+        return json({ ok: false, error: "rate limited" }, { status: 429 }, origin);
+      }
+      let body: { rule?: unknown };
+      try {
+        body = (await request.json()) as { rule?: unknown };
+      } catch {
+        return json({ ok: false, error: "invalid json" }, { status: 400 }, origin);
+      }
+      const rule = sanitizeRule(body.rule);
+      if (!rule) {
+        return json({ ok: false, error: "invalid rule" }, { status: 400 }, origin);
+      }
+      proposedRules = mergeRules(proposedRules, [rule]);
+      console.log(
+        JSON.stringify({
+          type: "rule_promoted",
+          id: rule.id,
+          cmp: rule.cmp,
+          totalProposed: proposedRules.length,
+        }),
+      );
+      const pack = loadRules(env);
+      return json(
+        { ok: true, id: rule.id, version: pack.version, proposedCount: proposedRules.length },
+        { status: 200 },
+        origin,
+      );
+    }
+
+    if (url.pathname === "/rules/proposed" && request.method === "GET") {
+      return json({ rules: proposedRules, count: proposedRules.length }, {}, origin);
     }
 
     return json({ error: "not found" }, { status: 404 }, origin);

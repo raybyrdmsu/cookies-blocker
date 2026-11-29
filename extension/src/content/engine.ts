@@ -3,6 +3,7 @@ import {
   ACCEPT_LABEL_BLOCKLIST,
   CONSENT_TOPIC_HINTS,
   REJECT_LABEL_HINTS,
+  sanitizeRuleId,
 } from "@cookies-blocker/shared";
 
 const ACCEPT_BLOCKLIST = ACCEPT_LABEL_BLOCKLIST.map((s) => s.toLowerCase());
@@ -548,4 +549,82 @@ export async function runAggressivePass(): Promise<boolean> {
   if (clicked) await sleep(250);
   const hid = forceHideConsentChrome();
   return clicked || hid;
+}
+
+function cssEscapeIdent(value: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
+  return value.replace(/[^a-zA-Z0-9_-]/g, "\\$&");
+}
+
+/** Build a reusable rule from the current overlay + how we beat it. */
+export function buildDynamicRule(opts: {
+  hostname: string;
+  via: string;
+  plan?: ActionPlan | null;
+  overlay?: OverlayCandidate | null;
+}): Rule | null {
+  const overlay = opts.overlay ?? detectConsentOverlay();
+  const root = overlay?.root ?? null;
+  const matchSelectors: string[] = [];
+
+  if (root) {
+    if (root.id) matchSelectors.push(`#${cssEscapeIdent(root.id)}`);
+    const classes = Array.from(root.classList)
+      .filter((c) => c && c.length < 40)
+      .slice(0, 3);
+    if (classes.length) {
+      matchSelectors.push(classes.map((c) => `.${cssEscapeIdent(c)}`).join(""));
+    }
+    const role = root.getAttribute("role");
+    if (role) matchSelectors.push(`[role='${role}']`);
+  }
+
+  // Host-scoped soft match via generic consent selectors when structure is thin.
+  if (!matchSelectors.length) {
+    matchSelectors.push(
+      "[aria-label*='cookie' i]",
+      "[class*='cookie' i]",
+      "[id*='cookie' i]",
+      "[role='dialog']",
+    );
+  }
+
+  const rejectHint =
+    opts.plan?.actions?.find((a) => a.type === "click" && a.textIncludes)?.textIncludes ||
+    "reject";
+
+  const actions: RuleAction[] =
+    opts.plan?.actions?.length && opts.plan.actions.length
+      ? opts.plan.actions
+      : [
+          {
+            type: "click",
+            selector: "button, a[role='button'], [role='button'], input[type='button']",
+            textIncludes: rejectHint,
+            textExcludes: ["accept", "allow all", "agree"],
+          },
+          {
+            type: "click",
+            selector: "button, a[role='button'], [role='button']",
+            textIncludes: "essential only",
+            textExcludes: ["accept all"],
+          },
+        ];
+
+  const cleanup: RuleAction[] =
+    opts.plan?.cleanup?.length && opts.plan.cleanup.length
+      ? opts.plan.cleanup
+      : matchSelectors.slice(0, 2).map((selector) => ({ type: "hide" as const, selector }));
+
+  const host = sanitizeRuleId(opts.hostname || "local") || "local";
+  const via = sanitizeRuleId(opts.via || "dynamic") || "dynamic";
+  return {
+    id: `dyn-${host}-${via}`,
+    cmp: opts.plan?.cmp || "dynamic",
+    description: `Auto-learned on ${opts.hostname} via ${opts.via}`,
+    priority: 60,
+    match: { selectors: matchSelectors },
+    actions,
+    cleanup,
+  };
 }

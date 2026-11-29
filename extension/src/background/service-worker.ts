@@ -1,9 +1,12 @@
 import {
   BOOTSTRAP_RULES,
   DEFAULT_SETTINGS,
+  mergePacks,
+  mergeRules,
   type AnalyzeRequest,
   type AnalyzeResponse,
   type ExtensionSettings,
+  type Rule,
   type RulesPack,
 } from "@cookies-blocker/shared";
 
@@ -29,10 +32,47 @@ async function saveSettings(partial: Partial<ExtensionSettings>): Promise<Extens
   return next;
 }
 
+async function getDynamicRules(): Promise<Rule[]> {
+  const { dynamicRules } = await chrome.storage.local.get("dynamicRules");
+  return Array.isArray(dynamicRules) ? (dynamicRules as Rule[]) : [];
+}
+
+async function setDynamicRules(rules: Rule[]): Promise<void> {
+  await chrome.storage.local.set({ dynamicRules: rules });
+}
+
+async function rebuildEffectivePack(base?: RulesPack): Promise<RulesPack> {
+  const stored = (await chrome.storage.local.get(["rulesPack", "remoteRulesPack"])) as {
+    rulesPack?: RulesPack;
+    remoteRulesPack?: RulesPack;
+  };
+  const foundation =
+    base ||
+    stored.remoteRulesPack ||
+    (stored.rulesPack && !String(stored.rulesPack.version || "").includes("dyn")
+      ? stored.rulesPack
+      : undefined) ||
+    BOOTSTRAP_RULES;
+  // Prefer explicit remote snapshot when present; else bootstrap; always layer dynamic on top.
+  const remote = stored.remoteRulesPack || foundation;
+  const dynamic = await getDynamicRules();
+  const pack = mergePacks(remote, dynamic);
+  // Keep a stable-ish version string that reflects dynamic count for UI.
+  pack.version = `${remote.version}+dyn${dynamic.length}`;
+  await chrome.storage.local.set({ rulesPack: pack });
+  return pack;
+}
+
 async function ensureBootstrapRules(): Promise<void> {
-  const { rulesPack } = await chrome.storage.local.get("rulesPack");
+  const { rulesPack, remoteRulesPack } = await chrome.storage.local.get([
+    "rulesPack",
+    "remoteRulesPack",
+  ]);
+  if (!remoteRulesPack) {
+    await chrome.storage.local.set({ remoteRulesPack: BOOTSTRAP_RULES });
+  }
   if (!rulesPack) {
-    await chrome.storage.local.set({ rulesPack: BOOTSTRAP_RULES });
+    await rebuildEffectivePack(BOOTSTRAP_RULES);
   }
 }
 
@@ -40,7 +80,7 @@ async function syncRules(): Promise<void> {
   const settings = await getSettings();
   const base = settings.workerBaseUrl.replace(/\/$/, "");
   try {
-    const existing = (await chrome.storage.local.get("rulesPack")).rulesPack as
+    const existing = (await chrome.storage.local.get("remoteRulesPack")).remoteRulesPack as
       | RulesPack
       | undefined;
     const headers: Record<string, string> = {};
@@ -50,6 +90,7 @@ async function syncRules(): Promise<void> {
     const res = await fetch(`${base}/rules`, { headers });
     if (res.status === 304) {
       await saveSettings({ lastSyncAt: new Date().toISOString() });
+      await rebuildEffectivePack(existing);
       return;
     }
     if (!res.ok) throw new Error(`rules sync failed: ${res.status}`);
@@ -57,14 +98,46 @@ async function syncRules(): Promise<void> {
     if (!pack?.rules || !Array.isArray(pack.rules)) {
       throw new Error("invalid rules pack");
     }
-    await chrome.storage.local.set({ rulesPack: pack });
+    await chrome.storage.local.set({ remoteRulesPack: pack });
+    const effective = await rebuildEffectivePack(pack);
     await saveSettings({
       lastSyncAt: new Date().toISOString(),
-      rulesVersion: pack.version,
+      rulesVersion: effective.version,
     });
   } catch (err) {
     console.warn("[cookies-blocker] rules sync failed", err);
+    await rebuildEffectivePack();
   }
+}
+
+async function proposeRuleToWorker(rule: Rule): Promise<void> {
+  const settings = await getSettings();
+  const base = settings.workerBaseUrl.replace(/\/$/, "");
+  try {
+    await fetch(`${base}/rules/propose`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rule, hostname: rule.id }),
+    });
+  } catch (err) {
+    console.warn("[cookies-blocker] propose failed", err);
+  }
+}
+
+async function promoteRule(rule: Rule): Promise<{ ok: boolean; count: number; version: string }> {
+  const settings = await getSettings();
+  if (settings.learnHosts === false) {
+    return { ok: false, count: 0, version: settings.rulesVersion || "n/a" };
+  }
+
+  const current = await getDynamicRules();
+  const next = mergeRules(current, [rule]);
+  await setDynamicRules(next);
+  const pack = await rebuildEffectivePack();
+  await saveSettings({ rulesVersion: pack.version });
+  // Fire-and-forget remote update so other browsers sync later.
+  void proposeRuleToWorker(rule);
+  return { ok: true, count: next.length, version: pack.version };
 }
 
 async function analyzeBanner(
@@ -158,17 +231,30 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "PROMOTE_RULE") {
+    void (async () => {
+      const result = await promoteRule(message.rule as Rule);
+      sendResponse(result);
+    })();
+    return true;
+  }
+
   if (message?.type === "SYNC_NOW") {
     void (async () => {
       await syncRules();
-      sendResponse({ ok: true });
+      sendResponse({ ok: true, settings: await getSettings() });
     })();
     return true;
   }
 
   if (message?.type === "GET_SETTINGS") {
     void (async () => {
-      sendResponse({ ok: true, settings: await getSettings() });
+      const dynamicRules = await getDynamicRules();
+      sendResponse({
+        ok: true,
+        settings: await getSettings(),
+        dynamicRuleCount: dynamicRules.length,
+      });
     })();
     return true;
   }

@@ -28,6 +28,7 @@ function fill(settings: ExtensionSettings): void {
 async function load(): Promise<void> {
   const res = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
   fill((res?.settings as ExtensionSettings) ?? DEFAULT_SETTINGS);
+  $("dynamicRuleCount").textContent = String(res?.dynamicRuleCount ?? 0);
 }
 
 async function savePartial(partial: Partial<ExtensionSettings>): Promise<void> {
