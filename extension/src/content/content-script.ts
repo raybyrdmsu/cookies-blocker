@@ -1,14 +1,19 @@
-import { BOOTSTRAP_RULES, type RulesPack } from "@cookies-blocker/shared";
+import {
+  BOOTSTRAP_RULES,
+  type ActionPlan,
+  type RulesPack,
+} from "@cookies-blocker/shared";
 import {
   applyPlan,
   applyRule,
+  detectConsentOverlay,
   findMatchingRules,
   looksLikeConsentUi,
   runAggressivePass,
   sanitizeBannerSnippet,
 } from "./engine";
 
-const AI_HOST_COOLDOWN_MS = 60_000;
+const AI_HOST_COOLDOWN_MS = 45_000;
 const FORCE_EVENT = "cookie-consent-blocker:force";
 const aiAttemptedHosts = new Map<string, number>();
 let running = false;
@@ -20,6 +25,8 @@ declare global {
   }
 }
 
+type HostPlanMap = Record<string, ActionPlan>;
+
 async function loadRulesFromStorage(): Promise<RulesPack> {
   try {
     const stored = await chrome.storage.local.get(["rulesPack"]);
@@ -27,46 +34,80 @@ async function loadRulesFromStorage(): Promise<RulesPack> {
       return stored.rulesPack as RulesPack;
     }
   } catch {
-    // storage may be unavailable
+    // ignore
   }
   return BOOTSTRAP_RULES;
 }
 
-async function getEnabledFlags(): Promise<{ enabled: boolean; aiFallback: boolean }> {
+async function getFlags(): Promise<{
+  enabled: boolean;
+  aiFallback: boolean;
+  learnHosts: boolean;
+}> {
   try {
     const { settings } = await chrome.storage.sync.get("settings");
     if (settings && typeof settings === "object") {
-      const s = settings as { enabled?: boolean; aiFallback?: boolean };
+      const s = settings as {
+        enabled?: boolean;
+        aiFallback?: boolean;
+        learnHosts?: boolean;
+      };
       return {
         enabled: s.enabled !== false,
         aiFallback: Boolean(s.aiFallback),
+        learnHosts: s.learnHosts !== false,
       };
     }
   } catch {
     // ignore
   }
-  return { enabled: true, aiFallback: false };
+  return { enabled: true, aiFallback: false, learnHosts: true };
+}
+
+async function loadHostPlan(hostname: string): Promise<ActionPlan | null> {
+  try {
+    const { hostPlans } = await chrome.storage.local.get("hostPlans");
+    const map = (hostPlans || {}) as HostPlanMap;
+    return map[hostname] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function saveHostPlan(hostname: string, plan: ActionPlan): Promise<void> {
+  try {
+    const { hostPlans } = await chrome.storage.local.get("hostPlans");
+    const map = { ...((hostPlans || {}) as HostPlanMap), [hostname]: plan };
+    await chrome.storage.local.set({ hostPlans: map });
+  } catch {
+    // ignore
+  }
 }
 
 async function bumpBlockedCount(): Promise<void> {
   try {
     await chrome.runtime.sendMessage({ type: "BLOCKED" });
   } catch {
-    // extension context may be invalidated
+    // ignore
   }
 }
 
-async function requestAiPlan(force = false): Promise<{ ok: boolean; error?: string }> {
+async function requestAiPlan(
+  force = false,
+): Promise<{ ok: boolean; plan?: ActionPlan; error?: string }> {
   const host = location.hostname || "local";
   if (!force) {
     const last = aiAttemptedHosts.get(host) ?? 0;
     if (Date.now() - last < AI_HOST_COOLDOWN_MS) {
-      return { ok: false, error: "AI cooldown — try Block on this page" };
+      return { ok: false, error: "AI cooldown — use Block on this page" };
     }
   }
   aiAttemptedHosts.set(host, Date.now());
 
-  const sanitized = sanitizeBannerSnippet(undefined, { allowBodyFallback: force });
+  const overlay = detectConsentOverlay();
+  const sanitized = sanitizeBannerSnippet(overlay?.root ?? null, {
+    allowBodyFallback: force || Boolean(overlay),
+  });
   if (!sanitized) {
     return { ok: false, error: "No banner HTML found to send to AI" };
   }
@@ -87,9 +128,9 @@ async function requestAiPlan(force = false): Promise<{ ok: boolean; error?: stri
         error: response?.error || "AI returned no plan (is the Worker running?)",
       };
     }
-    const applied = await applyPlan(response.plan);
+    const applied = await applyPlan(response.plan as ActionPlan);
     return applied
-      ? { ok: true }
+      ? { ok: true, plan: response.plan as ActionPlan }
       : { ok: false, error: "AI plan returned but actions did not match the page" };
   } catch (err) {
     return {
@@ -99,61 +140,111 @@ async function requestAiPlan(force = false): Promise<{ ok: boolean; error?: stri
   }
 }
 
+/**
+ * Pipeline for catching slip-throughs:
+ * 1) curated rules
+ * 2) learned per-host plan
+ * 3) structural overlay detect + label reject
+ * 4) AI (if enabled) when overlay score is high or forced
+ */
 async function tryHandle(
   force = false,
-): Promise<{ ok: boolean; via?: string; error?: string }> {
+): Promise<{ ok: boolean; via?: string; error?: string; score?: number }> {
   if (running) return { ok: false, error: "already running" };
   if (handled && !force) return { ok: true, via: "cached" };
   running = true;
   let success = false;
   let via = "";
   let error: string | undefined;
+  let score: number | undefined;
   try {
-    const { enabled, aiFallback } = await getEnabledFlags();
+    const { enabled, aiFallback, learnHosts } = await getFlags();
     if (!enabled) return { ok: false, error: "Extension disabled in popup" };
 
-    const rulesPack = await loadRulesFromStorage();
-    const matches = findMatchingRules(rulesPack);
+    const host = location.hostname || "local";
+    const overlay = detectConsentOverlay();
+    score = overlay?.score;
+    const suspicious = Boolean(overlay) || looksLikeConsentUi() || force;
 
-    for (const rule of matches) {
-      if (rule.id === "generic-cookie-banner" && !looksLikeConsentUi()) continue;
-      const ok = await applyRule(rule);
-      if (ok) {
+    // 1) Curated CMP rules
+    const rulesPack = await loadRulesFromStorage();
+    for (const rule of findMatchingRules(rulesPack)) {
+      if (rule.id === "generic-cookie-banner" && !suspicious) continue;
+      if (await applyRule(rule)) {
         success = true;
         via = `rule:${rule.id}`;
         break;
       }
     }
 
-    if (!success && (looksLikeConsentUi() || force)) {
-      const agg = await runAggressivePass();
-      if (agg) {
-        success = true;
-        via = "aggressive";
+    // 2) Learned plan from a previous AI/aggressive win on this host
+    if (!success && learnHosts) {
+      const learned = await loadHostPlan(host);
+      if (learned?.actions?.length) {
+        if (await applyPlan(learned)) {
+          success = true;
+          via = "learned-host";
+        }
       }
-    } else if (success) {
-      await runAggressivePass();
     }
 
-    // On force, always try AI if enabled — even when detection was weak.
-    if (!success && aiFallback && (looksLikeConsentUi() || force)) {
+    // 3) Structural + label-based dynamic catch (local, no network)
+    if ((!success && suspicious) || success) {
+      const agg = await runAggressivePass();
+      if (!success && agg) {
+        success = true;
+        via = `dynamic:${overlay?.reasons?.slice(0, 3).join("+") || "heuristic"}`;
+        if (learnHosts) {
+          await saveHostPlan(host, {
+            cmp: "dynamic",
+            confidence: Math.min(1, (overlay?.score ?? 40) / 100),
+            actions: [
+              {
+                type: "click",
+                selector: "button, a[role='button'], [role='button']",
+                textIncludes: "reject",
+                textExcludes: ["accept"],
+              },
+            ],
+            cleanup: [
+              {
+                type: "hide",
+                selector:
+                  "[role='dialog'], [aria-modal='true'], [class*='cookie' i], [id*='cookie' i]",
+              },
+            ],
+          });
+        }
+      }
+    }
+
+    // 4) AI only when still failing and (forced OR high-confidence unknown overlay)
+    const shouldAskAi =
+      !success &&
+      aiFallback &&
+      (force || (overlay && overlay.score >= 45) || looksLikeConsentUi());
+
+    if (shouldAskAi) {
       const ai = await requestAiPlan(force);
-      if (ai.ok) {
+      if (ai.ok && ai.plan) {
         success = true;
         via = "ai";
         await runAggressivePass();
+        if (learnHosts) await saveHostPlan(host, ai.plan);
       } else {
         error = ai.error;
       }
     } else if (!success && !aiFallback && force) {
-      error = "Turn on AI fallback in the popup, and run the Worker";
+      error = "Turn on AI fallback + run Worker for unknown banners";
+    } else if (!success && !suspicious && force) {
+      error = "No consent-like overlay scored on this page";
     }
 
     if (success) {
       handled = true;
       await bumpBlockedCount();
     }
-    return { ok: success, via, error };
+    return { ok: success, via, error, score };
   } finally {
     running = false;
   }
@@ -175,7 +266,7 @@ function startObserver(): void {
   });
 
   void tryHandle(false);
-  for (const ms of [500, 1500, 3000, 6000, 10000, 15000]) {
+  for (const ms of [400, 1200, 2500, 5000, 9000, 15000]) {
     window.setTimeout(() => void tryHandle(false), ms);
   }
 }
@@ -206,7 +297,10 @@ if (window.__cookieConsentBlockerInjected) {
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if ((area === "local" && changes.rulesPack) || (area === "sync" && changes.settings)) {
+    if (
+      (area === "local" && (changes.rulesPack || changes.hostPlans)) ||
+      (area === "sync" && changes.settings)
+    ) {
       handled = false;
       void tryHandle(true);
     }

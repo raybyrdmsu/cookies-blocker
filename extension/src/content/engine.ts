@@ -1,8 +1,19 @@
 import type { ActionPlan, Rule, RuleAction, RulesPack } from "@cookies-blocker/shared";
-import { ACCEPT_LABEL_BLOCKLIST, REJECT_LABEL_HINTS } from "@cookies-blocker/shared";
+import {
+  ACCEPT_LABEL_BLOCKLIST,
+  CONSENT_TOPIC_HINTS,
+  REJECT_LABEL_HINTS,
+} from "@cookies-blocker/shared";
 
 const ACCEPT_BLOCKLIST = ACCEPT_LABEL_BLOCKLIST.map((s) => s.toLowerCase());
 const REJECT_HINTS = [...REJECT_LABEL_HINTS].map((s) => s.toLowerCase());
+const TOPIC_HINTS = [...CONSENT_TOPIC_HINTS].map((s) => s.toLowerCase());
+
+export interface OverlayCandidate {
+  root: Element;
+  score: number;
+  reasons: string[];
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -290,7 +301,118 @@ const BANNER_HINT_SELECTORS = [
   "[aria-modal='true']",
 ];
 
+function isFixedOrSticky(el: Element): boolean {
+  try {
+    const style = window.getComputedStyle(el as HTMLElement);
+    return style.position === "fixed" || style.position === "sticky";
+  } catch {
+    return false;
+  }
+}
+
+function zIndexOf(el: Element): number {
+  try {
+    const z = Number.parseInt(window.getComputedStyle(el as HTMLElement).zIndex || "0", 10);
+    return Number.isFinite(z) ? z : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function hasAcceptAndReject(root: Element): { accept: boolean; reject: boolean } {
+  let accept = false;
+  let reject = false;
+  for (const el of clickableCandidates(root)) {
+    const text = normalizeText(el);
+    if (isAcceptLabeled(text) || text.includes("accept") || text.includes("agree") || text.includes("allow")) {
+      accept = true;
+    }
+    if (scoreRejectLabel(text) >= 0) reject = true;
+  }
+  return { accept, reject };
+}
+
+/**
+ * Structural detector: finds consent-like overlays even when CMP selectors miss.
+ * High score (>40) ≈ likely banner; (>70) ≈ very likely.
+ */
+export function detectConsentOverlay(): OverlayCandidate | null {
+  const pool = new Set<Element>();
+  for (const sel of BANNER_HINT_SELECTORS) {
+    for (const el of queryAll(sel).filter(elementVisible)) pool.add(el);
+  }
+  // Broad structural sweep for fixed/sticky high-z layers with buttons.
+  for (const el of Array.from(document.body?.querySelectorAll("div,section,aside,dialog,form") ?? [])) {
+    if (!elementVisible(el)) continue;
+    if (!isFixedOrSticky(el) && zIndexOf(el) < 1000) continue;
+    pool.add(el);
+  }
+
+  let best: OverlayCandidate | null = null;
+  for (const root of pool) {
+    const text = normalizeText(root);
+    if (text.length < 20 || text.length > 6000) continue;
+    const reasons: string[] = [];
+    let score = 0;
+
+    if (isFixedOrSticky(root)) {
+      score += 18;
+      reasons.push("fixed/sticky");
+    }
+    const z = zIndexOf(root);
+    if (z >= 999) {
+      score += 12;
+      reasons.push("high-z");
+    } else if (z >= 100) {
+      score += 6;
+    }
+
+    const topicHits = TOPIC_HINTS.filter((t) => text.includes(t)).length;
+    if (topicHits) {
+      score += Math.min(30, topicHits * 10);
+      reasons.push(`topic:${topicHits}`);
+    }
+
+    const { accept, reject } = hasAcceptAndReject(root);
+    if (accept) {
+      score += 16;
+      reasons.push("accept-btn");
+    }
+    if (reject) {
+      score += 22;
+      reasons.push("reject-btn");
+    }
+    if (accept && reject) {
+      score += 12;
+      reasons.push("accept+reject");
+    }
+
+    const clickables = clickableCandidates(root).length;
+    if (clickables >= 2 && clickables <= 8) {
+      score += 8;
+      reasons.push("btn-count");
+    }
+
+    const idClass = `${root.id} ${(root as HTMLElement).className || ""}`.toLowerCase();
+    if (/cookie|consent|gdpr|cmp|privacy|ot-|onetrust|didomi|qc-cmp|cookiebot/.test(idClass)) {
+      score += 20;
+      reasons.push("id/class");
+    }
+
+    if (root.getAttribute("role") === "dialog" || root.getAttribute("aria-modal") === "true") {
+      score += 10;
+      reasons.push("dialog");
+    }
+
+    if (!best || score > best.score) best = { root, score, reasons };
+  }
+
+  return best && best.score >= 35 ? best : null;
+}
+
 export function findSuspectBannerRoot(): Element | null {
+  const dynamic = detectConsentOverlay();
+  if (dynamic) return dynamic.root;
   for (const sel of BANNER_HINT_SELECTORS) {
     const el = queryAll(sel).find(elementVisible);
     if (el) return el;
@@ -335,15 +457,16 @@ export function sanitizeBannerSnippet(
 }
 
 export function looksLikeConsentUi(): boolean {
-  if (findSuspectBannerRoot()) return true;
+  const overlay = detectConsentOverlay();
+  if (overlay && overlay.score >= 35) return true;
   const bodyText = (document.body?.innerText ?? "").toLowerCase().slice(0, 8000);
-  return (
-    (bodyText.includes("cookie") || bodyText.includes("consent")) &&
-    (bodyText.includes("accept") ||
-      bodyText.includes("reject") ||
-      bodyText.includes("privacy") ||
-      bodyText.includes("agree"))
-  );
+  const topic = TOPIC_HINTS.some((t) => bodyText.includes(t));
+  const action =
+    bodyText.includes("accept") ||
+    bodyText.includes("reject") ||
+    bodyText.includes("agree") ||
+    REJECT_HINTS.some((h) => bodyText.includes(h));
+  return topic && action;
 }
 
 function clickableCandidates(root: ParentNode = document): Element[] {

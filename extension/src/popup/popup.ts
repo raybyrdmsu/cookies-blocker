@@ -18,6 +18,7 @@ function formatSync(iso: string | null): string {
 function fill(settings: ExtensionSettings): void {
   ($("enabled") as HTMLInputElement).checked = settings.enabled;
   ($("aiFallback") as HTMLInputElement).checked = settings.aiFallback;
+  ($("learnHosts") as HTMLInputElement).checked = settings.learnHosts !== false;
   ($("workerBaseUrl") as HTMLInputElement).value = settings.workerBaseUrl;
   $("blockedCount").textContent = String(settings.blockedCount ?? 0);
   $("rulesVersion").textContent = settings.rulesVersion ?? "bundled";
@@ -49,6 +50,10 @@ $("aiFallback").addEventListener("change", (e) => {
   void savePartial({ aiFallback: (e.target as HTMLInputElement).checked });
 });
 
+$("learnHosts").addEventListener("change", (e) => {
+  void savePartial({ learnHosts: (e.target as HTMLInputElement).checked });
+});
+
 $("workerBaseUrl").addEventListener("change", (e) => {
   const value = (e.target as HTMLInputElement).value.trim() || DEFAULT_SETTINGS.workerBaseUrl;
   void savePartial({ workerBaseUrl: value.replace(/\/$/, "") });
@@ -67,7 +72,7 @@ $("blockNow").addEventListener("click", () => {
         setStatus("Open a normal http(s) site first.", true);
         return;
       }
-      let result: { ok?: boolean; via?: string; error?: string } | undefined;
+      let result: { ok?: boolean; via?: string; error?: string; score?: number } | undefined;
       try {
         result = await chrome.tabs.sendMessage(tab.id, { type: "FORCE_BLOCK" });
       } catch {
@@ -80,9 +85,16 @@ $("blockNow").addEventListener("click", () => {
       const settings = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
       if (settings?.settings) fill(settings.settings as ExtensionSettings);
       if (result?.ok) {
-        setStatus(`Blocked via ${result.via || "scan"}.`);
+        const score =
+          typeof result.score === "number" ? ` (score ${result.score})` : "";
+        setStatus(`Blocked via ${result.via || "scan"}${score}.`);
       } else {
-        setStatus(result?.error || "Nothing blocked — enable AI fallback + start Worker", true);
+        const score =
+          typeof result?.score === "number" ? ` Overlay score ${result.score}.` : "";
+        setStatus(
+          (result?.error || "Nothing blocked — enable AI fallback + start Worker") + score,
+          true,
+        );
       }
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Block failed", true);

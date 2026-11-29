@@ -74,6 +74,8 @@ export interface AnalyzeResponse {
 export interface ExtensionSettings {
   enabled: boolean;
   aiFallback: boolean;
+  /** Persist successful AI/aggressive plans per hostname for next visit. */
+  learnHosts: boolean;
   blockedCount: number;
   lastSyncAt: string | null;
   rulesVersion: string | null;
@@ -83,13 +85,14 @@ export interface ExtensionSettings {
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   enabled: true,
   aiFallback: false,
+  learnHosts: true,
   blockedCount: 0,
   lastSyncAt: null,
   rulesVersion: null,
   workerBaseUrl: "http://127.0.0.1:8787",
 };
 
-/** Labels / phrases that indicate reject / minimize consent. */
+/** Labels / phrases that indicate reject / minimize consent (multi-lingual). */
 export const REJECT_LABEL_HINTS = [
   "reject all",
   "reject",
@@ -114,6 +117,25 @@ export const REJECT_LABEL_HINTS = [
   "opt-out",
   "no thanks",
   "manage preferences",
+  // common non-English
+  "ablehnen",
+  "alles ablehnen",
+  "nur notwendige",
+  "refuser",
+  "tout refuser",
+  "refuser tout",
+  "continuer sans accepter",
+  "rechazar",
+  "rechazar todo",
+  "solo necesarias",
+  "rifiuta",
+  "rifiuta tutto",
+  "solo necessari",
+  "afwijzen",
+  "alles afwijzen",
+  "apenas necessárias",
+  "rejeitar",
+  "rejeitar tudo",
 ] as const;
 
 /** Labels that must never be clicked. */
@@ -127,6 +149,36 @@ export const ACCEPT_LABEL_BLOCKLIST = [
   "allow cookies",
   "yes, i agree",
   "got it",
+  "alle akzeptieren",
+  "alles akzeptieren",
+  "akzeptieren",
+  "tout accepter",
+  "accepter tout",
+  "aceptar todo",
+  "aceptar todas",
+  "accetta tutto",
+  "alles toestaan",
+  "aceitar tudo",
+] as const;
+
+/** Topic words that often appear in consent copy (multi-lingual). */
+export const CONSENT_TOPIC_HINTS = [
+  "cookie",
+  "cookies",
+  "consent",
+  "privacy",
+  "gdpr",
+  "tracking",
+  "personal data",
+  "datenschutz",
+  "confidentialité",
+  "privacidad",
+  "privacybeleid",
+  "politique de confidentialité",
+  "we value your privacy",
+  "we use cookies",
+  "uses cookies",
+  "store cookies",
 ] as const;
 
 export const ALLOWED_ACTION_TYPES: ActionType[] = [

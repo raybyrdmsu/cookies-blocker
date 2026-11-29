@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Cookie Consent Blocker",
   "description": "Auto-rejects cookie consent banners with curated rules and optional AI fallback.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "action": {
     "default_popup": "popup.html",
     "default_title": "Cookie Consent Blocker",

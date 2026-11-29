@@ -23,7 +23,14 @@ That’s it for the core product.
 | Rules sync + AI fallback | See **Enable AI** below |
 | Hosted API on your Cloudflare | On your machine: `npx wrangler login` then `cd worker && npm run deploy`, then paste the `*.workers.dev` URL into the popup |
 
-## Enable AI (for banners rules miss)
+## How slip-throughs get caught (better than “AI only”)
+
+1. **Curated CMP rules** (fast)
+2. **Remembered per-site plan** from a previous win
+3. **Dynamic structural detector** (fixed/sticky high-z overlay + accept/reject buttons + privacy wording, multi-language) — local, no network
+4. **AI** only if still failing and AI fallback is on (or you hit **Block on this page**)
+
+## Enable AI (layer 4)
 
 1. In the repo:
    ```bash
@@ -32,11 +39,9 @@ That’s it for the core product.
    npm run dev:worker
    ```
 2. Reload the extension in `chrome://extensions`
-3. Popup → turn **AI fallback** ON  
+3. Popup → **AI fallback** ON, **Remember per-site fixes** ON  
 4. Worker URL = `http://127.0.0.1:8787`
-5. On the broken site → popup → **Block on this page**
-
-Without an API key, the Worker still returns a heuristic plan. With `OPENAI_API_KEY`, it uses the model to pick reject actions.
+5. On a missed site → **Block on this page** (forces AI + saves a host plan)
 
 ## What I already did for you
 
