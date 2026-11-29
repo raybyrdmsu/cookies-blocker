@@ -1,0 +1,29 @@
+{
+  "name": "cookies-blocker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-powered Chrome extension that auto-rejects cookie consent banners",
+  "workspaces": [
+    "shared",
+    "extension",
+    "worker"
+  ],
+  "scripts": {
+    "build": "npm run build -w shared && npm run build -w extension && npm run build -w worker",
+    "build:extension": "npm run build -w shared && npm run build -w extension",
+    "build:worker": "npm run build -w shared && npm run build -w worker",
+    "dev:extension": "npm run build -w shared && npm run dev -w extension",
+    "dev:worker": "npm run build -w shared && npm run dev -w worker",
+    "typecheck": "npm run typecheck -w shared && npm run typecheck -w extension && npm run typecheck -w worker",
+    "smoke": "node scripts/smoke-api.mjs && node scripts/smoke-engine.mjs",
+    "smoke:api": "node scripts/smoke-api.mjs",
+    "smoke:engine": "node scripts/smoke-engine.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "linkedom": "^0.18.15"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cookie Consent Blocker</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Cookie Consent Blocker</h1>
+        <p class="version" id="extVersion">Version …</p>
+        <p class="tagline">Auto-reject. Share less.</p>
+        <p class="hint">Works offline with bundled rules. AI fallback is optional.</p>
+      </header>
+
+      <label class="row">
+        <span>Enabled</span>
+        <input type="checkbox" id="enabled" />
+      </label>
+
+      <label class="row">
+        <span>AI fallback (opt-in)</span>
+        <input type="checkbox" id="aiFallback" />
+      </label>
+
+      <label class="row">
+        <span>Remember per-site fixes</span>
+        <input type="checkbox" id="learnHosts" />
+      </label>
+
+      <label class="field">
+        <span>Worker URL</span>
+        <input type="url" id="workerBaseUrl" placeholder="http://127.0.0.1:8787" />
+      </label>
+
+      <dl class="stats">
+        <div>
+          <dt>Blocked</dt>
+          <dd id="blockedCount">0</dd>
+        </div>
+        <div>
+          <dt>Rules</dt>
+          <dd id="rulesVersion">—</dd>
+        </div>
+        <div>
+          <dt>Learned</dt>
+          <dd id="dynamicRuleCount">0</dd>
+        </div>
+        <div>
+          <dt>Last sync</dt>
+          <dd id="lastSyncAt">—</dd>
+        </div>
+      </dl>
+
+      <section class="history">
+        <div class="history-head">
+          <h2>Blocked sites</h2>
+          <button type="button" id="clearHistory" class="linkish">Clear</button>
+        </div>
+        <ul id="blockHistory" class="history-list"></ul>
+        <p id="historyEmpty" class="history-empty">No blocks recorded yet.</p>
+      </section>
+
+      <button type="button" id="blockNow">Block on this page</button>
+      <button type="button" id="openTest" class="secondary">Open test banner page</button>
+      <button type="button" id="syncNow" class="secondary">Sync rules now</button>
+      <p id="status" class="status" hidden></p>
+    </main>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>

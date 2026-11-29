@@ -1,0 +1,12 @@
+name = "cookies-blocker-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-29"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+# Set with: wrangler secret put OPENAI_API_KEY
+# Optional override: OPENAI_BASE_URL, OPENAI_MODEL

@@ -1,0 +1,13 @@
+ONE-TIME SETUP (do this once):
+
+1. chrome://extensions
+2. Remove the old "Cookie Consent Blocker" if it is there
+3. Developer mode = ON
+4. Load unpacked
+5. Choose the folder named:  chrome-extension
+   (it is in this project)
+
+AFTER THAT:
+
+Every time we ship an update, just click Reload on the extension.
+You should see Version 0.1.6 (or newer) in the popup.
