@@ -71,6 +71,14 @@ export interface AnalyzeResponse {
   error?: string;
 }
 
+export interface BlockEvent {
+  id: string;
+  hostname: string;
+  url: string;
+  via: string;
+  at: string;
+}
+
 export interface ExtensionSettings {
   enabled: boolean;
   aiFallback: boolean;

@@ -5,10 +5,13 @@ import {
   mergeRules,
   type AnalyzeRequest,
   type AnalyzeResponse,
+  type BlockEvent,
   type ExtensionSettings,
   type Rule,
   type RulesPack,
 } from "@cookies-blocker/shared";
+
+const MAX_BLOCK_HISTORY = 100;
 
 const SYNC_ALARM = "rules-sync";
 const SYNC_PERIOD_MINUTES = 60;
@@ -210,12 +213,76 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === SYNC_ALARM) void syncRules();
 });
 
+async function getBlockHistory(): Promise<BlockEvent[]> {
+  const { blockHistory } = await chrome.storage.local.get("blockHistory");
+  return Array.isArray(blockHistory) ? (blockHistory as BlockEvent[]) : [];
+}
+
+async function appendBlockEvent(partial: Partial<BlockEvent>): Promise<BlockEvent> {
+  const event: BlockEvent = {
+    id: crypto.randomUUID(),
+    hostname: partial.hostname || "unknown",
+    url: partial.url || "",
+    via: partial.via || "unknown",
+    at: partial.at || new Date().toISOString(),
+  };
+  const history = await getBlockHistory();
+  const next = [event, ...history].slice(0, MAX_BLOCK_HISTORY);
+  await chrome.storage.local.set({ blockHistory: next });
+  return event;
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === "BLOCKED") {
     void (async () => {
       const settings = await getSettings();
       await saveSettings({ blockedCount: (settings.blockedCount ?? 0) + 1 });
+      const event = await appendBlockEvent(message.event || {});
+      sendResponse({ ok: true, event });
+    })();
+    return true;
+  }
+
+  if (message?.type === "GET_BLOCK_HISTORY") {
+    void (async () => {
+      sendResponse({ ok: true, history: await getBlockHistory() });
+    })();
+    return true;
+  }
+
+  if (message?.type === "CLEAR_BLOCK_HISTORY") {
+    void (async () => {
+      await chrome.storage.local.set({ blockHistory: [] });
       sendResponse({ ok: true });
+    })();
+    return true;
+  }
+
+  if (message?.type === "FORCE_BLOCK_ACTIVE_TAB") {
+    void (async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) {
+        sendResponse({ ok: false, error: "no tab" });
+        return;
+      }
+      try {
+        const result = await chrome.tabs.sendMessage(tab.id, { type: "FORCE_BLOCK" });
+        sendResponse(result || { ok: false });
+      } catch {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId: tab.id, allFrames: true },
+            files: ["content.js"],
+          });
+          const result = await chrome.tabs.sendMessage(tab.id, { type: "FORCE_BLOCK" });
+          sendResponse(result || { ok: false });
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : "force failed",
+          });
+        }
+      }
     })();
     return true;
   }

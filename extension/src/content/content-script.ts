@@ -85,9 +85,22 @@ async function saveHostPlan(hostname: string, plan: ActionPlan): Promise<void> {
   }
 }
 
-async function bumpBlockedCount(): Promise<void> {
+function eventHostname(): string {
+  if (location.protocol === "chrome-extension:") return "test-banner";
+  return location.hostname || "unknown";
+}
+
+async function recordBlock(via: string): Promise<void> {
   try {
-    await chrome.runtime.sendMessage({ type: "BLOCKED" });
+    await chrome.runtime.sendMessage({
+      type: "BLOCKED",
+      event: {
+        hostname: eventHostname(),
+        url: location.href,
+        via: via || "unknown",
+        at: new Date().toISOString(),
+      },
+    });
   } catch {
     // ignore
   }
@@ -270,8 +283,13 @@ async function tryHandle(
 
     if (success) {
       handled = true;
-      await bumpBlockedCount();
+      await recordBlock(via);
       await promoteLearnedRule(via, learnedPlan, learnHosts);
+      // Update in-page test status if present
+      const statusEl = document.getElementById("status");
+      if (statusEl && location.protocol === "chrome-extension:") {
+        statusEl.textContent = `Blocked via ${via}.`;
+      }
     }
     return { ok: success, via, error, score };
   } finally {

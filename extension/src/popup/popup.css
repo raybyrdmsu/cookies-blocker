@@ -14,7 +14,8 @@
 
 body {
   margin: 0;
-  min-width: 300px;
+  min-width: 340px;
+  max-width: 380px;
   font-family: "Segoe UI", "Helvetica Neue", sans-serif;
   background: radial-gradient(120% 100% at 0% 0%, #1c2a24 0%, var(--bg) 55%);
   color: var(--text);
@@ -134,4 +135,84 @@ button:hover {
 
 .status.error {
   color: var(--danger);
+}
+
+.history {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+}
+
+.history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.history-head h2 {
+  margin: 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-weight: 650;
+}
+
+button.linkish {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+button.linkish:hover {
+  color: var(--text);
+  filter: none;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.history-list li {
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #0c1117;
+}
+
+.history-list .host {
+  font-size: 12px;
+  font-weight: 650;
+  word-break: break-all;
+}
+
+.history-list .meta {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.history-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.history-list:not(:empty) + .history-empty {
+  display: none;
 }

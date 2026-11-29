@@ -1,4 +1,8 @@
-import { DEFAULT_SETTINGS, type ExtensionSettings } from "@cookies-blocker/shared";
+import {
+  DEFAULT_SETTINGS,
+  type BlockEvent,
+  type ExtensionSettings,
+} from "@cookies-blocker/shared";
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -25,10 +29,32 @@ function fill(settings: ExtensionSettings): void {
   $("lastSyncAt").textContent = formatSync(settings.lastSyncAt);
 }
 
+function renderHistory(history: BlockEvent[]): void {
+  const list = $("blockHistory");
+  list.innerHTML = "";
+  for (const event of history.slice(0, 40)) {
+    const li = document.createElement("li");
+    const host = document.createElement("div");
+    host.className = "host";
+    host.textContent = event.hostname || "(unknown host)";
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `${formatSync(event.at)} · via ${event.via}\n${event.url}`;
+    li.append(host, meta);
+    list.append(li);
+  }
+}
+
+async function loadHistory(): Promise<void> {
+  const res = await chrome.runtime.sendMessage({ type: "GET_BLOCK_HISTORY" });
+  renderHistory((res?.history as BlockEvent[]) || []);
+}
+
 async function load(): Promise<void> {
   const res = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
   fill((res?.settings as ExtensionSettings) ?? DEFAULT_SETTINGS);
   $("dynamicRuleCount").textContent = String(res?.dynamicRuleCount ?? 0);
+  await loadHistory();
 }
 
 async function savePartial(partial: Partial<ExtensionSettings>): Promise<void> {
@@ -60,6 +86,14 @@ $("workerBaseUrl").addEventListener("change", (e) => {
   void savePartial({ workerBaseUrl: value.replace(/\/$/, "") });
 });
 
+$("clearHistory").addEventListener("click", () => {
+  void (async () => {
+    await chrome.runtime.sendMessage({ type: "CLEAR_BLOCK_HISTORY" });
+    await loadHistory();
+    setStatus("History cleared.");
+  })();
+});
+
 $("blockNow").addEventListener("click", () => {
   setStatus("Scanning this tab…");
   void (async () => {
@@ -69,7 +103,7 @@ $("blockNow").addEventListener("click", () => {
         setStatus("No active tab.", true);
         return;
       }
-      if (!tab.url || !/^https?:/i.test(tab.url)) {
+      if (!tab.url || !/^(https?:|chrome-extension:)/i.test(tab.url)) {
         setStatus("Open a normal http(s) site first.", true);
         return;
       }
@@ -83,8 +117,7 @@ $("blockNow").addEventListener("click", () => {
         });
         result = await chrome.tabs.sendMessage(tab.id, { type: "FORCE_BLOCK" });
       }
-      const settings = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
-      if (settings?.settings) fill(settings.settings as ExtensionSettings);
+      await load();
       if (result?.ok) {
         const score =
           typeof result.score === "number" ? ` (score ${result.score})` : "";
@@ -107,21 +140,36 @@ $("openTest").addEventListener("click", () => {
   void (async () => {
     const url = chrome.runtime.getURL("test-banner.html");
     const tab = await chrome.tabs.create({ url });
-    // Content scripts don't auto-run on chrome-extension:// pages — inject manually.
-    if (tab.id != null) {
-      const inject = async () => {
-        try {
-          await chrome.scripting.executeScript({
-            target: { tabId: tab.id! },
-            files: ["content.js"],
-          });
-        } catch (err) {
-          setStatus(err instanceof Error ? err.message : "Inject failed", true);
-        }
-      };
-      // Small delay so the document exists
-      window.setTimeout(() => void inject(), 250);
-    }
+    if (tab.id == null) return;
+
+    // Wait for load, then force a scan (content.js also loads via <script> on the page).
+    const tabId = tab.id;
+    const tryForce = async () => {
+      try {
+        const result = await chrome.tabs.sendMessage(tabId, { type: "FORCE_BLOCK" });
+        setStatus(
+          result?.ok
+            ? `Test page blocked via ${result.via || "scan"}.`
+            : result?.error || "Test page opened — if banner remains, click Run blocker now.",
+          !result?.ok,
+        );
+        await load();
+      } catch {
+        setStatus("Test page opened — click Run blocker now if needed.");
+      }
+    };
+
+    const listener = (
+      updatedTabId: number,
+      info: chrome.tabs.TabChangeInfo,
+    ) => {
+      if (updatedTabId === tabId && info.status === "complete") {
+        chrome.tabs.onUpdated.removeListener(listener);
+        window.setTimeout(() => void tryForce(), 300);
+      }
+    };
+    chrome.tabs.onUpdated.addListener(listener);
+    window.setTimeout(() => void tryForce(), 800);
   })();
 });
 
